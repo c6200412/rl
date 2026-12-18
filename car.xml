@@ -1,0 +1,110 @@
+<!--
+  MuJoCo 小车模型定义。
+  一个小车 = 1 个底盘 + 2 个独立旋转的轮子 + 2 个执行器（前进 / 转向）。
+  地面上放了 2 个圆柱障碍物，任务是让小车绕开它们开到目标点。
+-->
+<mujoco>
+  <!-- 自动分配角度/惯性等限位，避免某些默认 limit 报错 -->
+  <compiler autolimits="true"/>
+
+  <!-- 资源：纹理、材质、自定义网格（车身） -->
+  <asset>
+    <!-- 棋盘格纹理，用来贴地面 -->
+    <texture name="grid" type="2d" builtin="checker" width="512" height="512" rgb1=".1 .2 .3" rgb2=".2 .3 .4"/>
+    <!-- 地面材质：引用上面的棋盘格纹理 -->
+    <material name="grid" texture="grid" texrepeat="1 1" texuniform="true" reflectance=".2"/>
+    <!-- 车底盘（车身）网格：直接用 9 个顶点坐标定义的多面体，scale 是整体缩放 -->
+    <mesh name="chasis" scale=".01 .006 .0015"
+      vertex=" 9   2   0
+              -10  10  10
+               9  -2   0
+               10  3  -10
+               10 -3  -10
+              -8   10 -10
+              -10 -10  10
+              -8  -10 -10
+              -5   0   20"/>
+  </asset>
+
+  <!-- 默认参数：所有关节/几何体如果没有单独指定就继承这里 -->
+  <default>
+    <!-- 关节阻尼 0.03；执行器输出力范围默认 -0.5~0.5 -->
+    <joint damping=".03" actuatorfrcrange="-0.5 0.5"/>
+    <!-- “轮子”类：圆柱体几何体，蓝色 -->
+    <default class="wheel">
+      <geom type="cylinder" size=".03 .01" rgba=".5 .5 1 1"/>
+    </default>
+    <!-- “装饰”类：盒子形状的 site（用于标记轮子朝向，纯视觉效果） -->
+    <default class="decor">
+      <site type="box" rgba=".5 1 .5 1"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <!-- 地面：一个 3x3 的大平面 -->
+    <geom type="plane" size="3 3 .01" material="grid"/>
+    <!-- 障碍物 1、2：两个红色圆柱（就是 env 里的 obs_pos，撞上会重罚） -->
+    <geom name="obs1" type="cylinder" pos="0.75 0.05 0.1" size="0.12 0.1" rgba="1 0.2 0.2 1"/>
+    <geom name="obs2" type="cylinder" pos="1.45 0.75 0.1" size="0.15 0.1" rgba="1 0.2 0.2 1"/>
+
+    <!-- 车体：freejoint 让它可以在平面上自由移动（主要用到 x、y 和偏航角 yaw） -->
+    <body name="car" pos="0 0 .03">
+      <freejoint/>
+      <!-- 顶部灯：mode=trackcom 表示灯光一直跟随车身重心 -->
+      <light name="top light" pos="0 0 2" mode="trackcom" diffuse=".4 .4 .4"/>
+      <!-- 底盘几何体：引用上面的自定义网格 -->
+      <geom name="chasis" type="mesh" mesh="chasis"/>
+      <!-- 前轮：一个球体，作为第 3 个支撑点（condim=1 只处理 1 个接触方向） -->
+      <geom name="front wheel" pos=".08 0 -.015" type="sphere" size=".015" condim="1" priority="1"/>
+      <!-- 前灯 -->
+      <light name="front light" pos=".1 0 .02" dir="2 0 -1" diffuse="1 1 1"/>
+
+      <!-- 左轮：绕 y 轴（zaxis="0 1 0"）旋转的独立 body -->
+      <body name="left wheel" pos="-.07 .06 0" zaxis="0 1 0">
+        <joint name="left"/>
+        <geom class="wheel"/>
+        <site class="decor" size=".006 .025 .012"/>
+        <site class="decor" size=".025 .006 .012"/>
+      </body>
+      <!-- 右轮：同样绕 y 轴旋转 -->
+      <body name="right wheel" pos="-.07 -.06 0" zaxis="0 1 0">
+        <joint name="right"/>
+        <geom class="wheel"/>
+        <site class="decor" size=".006 .025 .012"/>
+        <site class="decor" size=".025 .006 .012"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <!--
+    肌腱（tendon）：把左右两个轮子关节“绑”在一起，实现差速驱动。
+      forward：左、右轮同方向转（coef 都是 +.5）→ 前进/后退
+      turn：   左轮反着转、右轮正着转（coef 一负一正）→ 原地转向
+  -->
+  <tendon>
+    <fixed name="forward">
+      <joint joint="left" coef=".5"/>
+      <joint joint="right" coef=".5"/>
+    </fixed>
+    <fixed name="turn">
+      <joint joint="left" coef="-.5"/>
+      <joint joint="right" coef=".5"/>
+    </fixed>
+  </tendon>
+
+  <!--
+    执行器：两个电机，分别驱动 forward 和 turn 两条肌腱。
+    ctrl 顺序：ctrl[0]=forward（前进），ctrl[1]=turn（转向），
+    正好对应 car_env.py 里 d.ctrl[0] / d.ctrl[1] 的写入顺序。
+  -->
+  <actuator>
+    <motor name="forward" tendon="forward" ctrlrange="-1 1"/>
+    <motor name="turn" tendon="turn" ctrlrange="-1 1"/>
+  </actuator>
+
+  <!-- 传感器：测量作用在左右轮关节上的执行器力（可被日志/观测使用，本例未直接使用） -->
+  <sensor>
+    <jointactuatorfrc name="right" joint="right"/>
+    <jointactuatorfrc name="left" joint="left"/>
+  </sensor>
+</mujoco>
